@@ -147,13 +147,13 @@ class RemoAPI:
         )
         self.session.headers.update({"Authorization": f"Bearer {self.token}"})
 
-    async def _request(
+    async def _request_json(
         self,
         endpoint: Endpoint,
         path_params: dict[str, str] | None = None,
         data: dict[str, str] | None = None,
     ):
-        """Call ``endpoint`` and validate its response into the declared type."""
+        """Call ``endpoint`` and return the body of its response undecoded."""
         loop = asyncio.get_running_loop()
         url = endpoint.url(**(path_params or {}))
         try:
@@ -177,7 +177,23 @@ class RemoAPI:
             )
         if endpoint.response is None:
             return None
-        return _decode(endpoint, response.json())
+        return response.json()
+
+    async def _request(
+        self,
+        endpoint: Endpoint,
+        path_params: dict[str, str] | None = None,
+        data: dict[str, str] | None = None,
+    ):
+        """Call ``endpoint`` and validate its response into the declared type."""
+        payload = await self._request_json(endpoint, path_params, data)
+        if endpoint.response is None:
+            return None
+        return _decode(endpoint, payload)
+
+    async def fetch_raw(self, endpoint: Endpoint) -> Any:
+        """Call a GET endpoint for its response as served, even if undecodable."""
+        return await self._request_json(endpoint)
 
     async def _get(self, endpoint: Endpoint):
         """Call a GET endpoint, or answer from the local mocks when debugging."""
@@ -189,7 +205,13 @@ class RemoAPI:
             else:
                 return _decode(endpoint, mock_responses[endpoint])
         result = await self._request(endpoint)
-        _LOGGER.debug("%s gives the following response: %s", endpoint.path, result)
+        # Not the response itself, which holds addresses and serial numbers; the
+        # diagnostics download has it, redacted.
+        _LOGGER.debug(
+            "%s answered with %s",
+            endpoint.path,
+            f"{len(result)} items" if isinstance(result, list) else type(result),
+        )
         return result
 
     async def _post(
