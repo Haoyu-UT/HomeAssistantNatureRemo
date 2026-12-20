@@ -121,6 +121,67 @@ async def test_fetch_appliances_handles_null_body(
     assert await client.fetch_appliances() == []
 
 
+async def test_fetch_appliances_accepts_a_light_projector(
+    client: RemoAPI, recorder: Recorder, appliances_payload: list[dict[str, Any]]
+) -> None:
+    """A projector's buttons lack fields the specification requires (issue #12)."""
+    button = {
+        "type": "button",
+        "name": "power",
+        "uuid": "button-0000-0001",
+        "label": "Power",
+        "x_size": 1,
+        "y_size": 1,
+    }
+    group = dict(button, type="group", uuid="group-0000-0001", templates=[button])
+    projector = {
+        "id": "projector-0000-0001",
+        "type": "LIGHT_PROJECTOR",
+        "nickname": "Nebula Nova",
+        "image": "ico_projector",
+        "model": None,
+        "signals": [],
+        "light_projector": {
+            "layout": dict(button, image="", text="", templates=[group])
+        },
+    }
+    recorder.response = FakeResponse(payload=[*appliances_payload, projector])
+    appliances = await client.fetch_appliances()
+    assert len(appliances) == len(appliances_payload) + 1
+    assert appliances[-1].id == "projector-0000-0001"
+
+
+async def test_fetch_appliances_skips_only_the_undecodable_one(
+    client: RemoAPI,
+    recorder: Recorder,
+    appliances_payload: list[dict[str, Any]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One bad appliance costs itself alone, and is reported once, not per poll."""
+    broken = dict(appliances_payload[0], id="broken-1", light={"buttons": "nonsense"})
+    recorder.response = FakeResponse(payload=[broken, *appliances_payload, "junk"])
+    for _ in range(2):
+        appliances = await client.fetch_appliances()
+        assert [a.id for a in appliances] == [a["id"] for a in appliances_payload]
+    assert caplog.text.count("Ignoring appliance broken-1 of type LIGHT") == 1
+
+    # Once it has recovered, a relapse is news again.
+    recorder.response = FakeResponse(payload=appliances_payload)
+    await client.fetch_appliances()
+    recorder.response = FakeResponse(payload=[broken])
+    assert await client.fetch_appliances() == []
+    assert caplog.text.count("Ignoring appliance broken-1 of type LIGHT") == 2
+
+
+async def test_fetch_appliances_rejects_a_body_that_is_not_a_list(
+    client: RemoAPI, recorder: Recorder
+) -> None:
+    """Skipping is for single appliances; a wholly different body is an error."""
+    recorder.response = FakeResponse(payload={"message": "nope"})
+    with pytest.raises(DecodeError, match="/1/appliances"):
+        await client.fetch_appliances()
+
+
 async def test_fetch_sensor_data(
     client: RemoAPI, recorder: Recorder, devices_payload: list[dict[str, Any]]
 ) -> None:

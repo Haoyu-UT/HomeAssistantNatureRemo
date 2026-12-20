@@ -263,7 +263,7 @@ def test_an_unchanged_report_writes_no_state(api: FakeAPI) -> None:
 async def test_a_report_predating_our_command_is_ignored(api: FakeAPI) -> None:
     """A poll in flight when a command is sent must not undo it.
 
-    LightState has no timestamp, so this is the case a timestamp comparison
+    LightStateResponse has no timestamp, so this is the case a timestamp comparison
     would otherwise have caught.
     """
     light, writes, coordinator = make_light(

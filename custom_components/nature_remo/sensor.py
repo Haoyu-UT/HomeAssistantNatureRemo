@@ -253,9 +253,15 @@ class PowerEnergyMeter(CoordinatorEntity, SensorEntity):
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
         appliance = next(
-            a
-            for a in self.coordinator.data.power_energy_meter
-            if a.device.mac_address == self.mac
+            (
+                a
+                for a in self.coordinator.data.power_energy_meter
+                if a.device.mac_address == self.mac
+            ),
+            None,
         )
+        # An appliance is absent once deleted, or when it could not be decoded.
+        if appliance is None:
+            return
         self.update_state(appliance)
         self.async_write_ha_state()

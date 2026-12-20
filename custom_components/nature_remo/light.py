@@ -13,7 +13,7 @@ from .api import RemoAPI
 from .const import DOMAIN, Appliances
 from .coordinator import ApplianceCoordinator
 from .light_buttons import resolve_buttons
-from .models import ApplianceResponse, LightState
+from .models import ApplianceResponse, LightStateResponse
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,11 +79,11 @@ class RemoLight(CoordinatorEntity, LightEntity):
         if appliance.light is not None:
             self._absorb_reported_state(appliance.light.state)
 
-    def _may_predate_own_command(self, state: LightState) -> bool:
+    def _may_predate_own_command(self, state: LightStateResponse) -> bool:
         """Whether a report could have been taken before our last command.
 
         An air conditioner's settings carry updated_at, so a stale report is
-        recognisable; LightState carries no timestamp, so a poll already in
+        recognisable; LightStateResponse carries no timestamp, so a poll already in
         flight when a command is sent cannot be told apart from a fresh one.
         Reports are distrusted for a short window instead, which ends early
         once the API echoes back the button that was sent.
@@ -94,7 +94,7 @@ class RemoLight(CoordinatorEntity, LightEntity):
             return False
         return state.last_button != self._command_button
 
-    def _absorb_reported_state(self, state: LightState | None) -> bool:
+    def _absorb_reported_state(self, state: LightStateResponse | None) -> bool:
         """Adopt the power the API reports, returning whether it changed.
 
         This is the only way a press of the physical remote reaches Home

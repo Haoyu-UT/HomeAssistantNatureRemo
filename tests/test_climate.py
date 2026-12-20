@@ -296,3 +296,12 @@ async def test_settings_are_ignored_while_off(
     await ac.async_set_swing_mode("anything")
     assert api.sent == []
     assert target_state(ac) == before
+
+
+async def test_an_ac_missing_from_a_poll_keeps_its_state(ac: AirConditioner) -> None:
+    """An appliance that was deleted or not decodable must not raise."""
+    before = target_state(ac)
+    ac.coordinator = SimpleNamespace(data=SimpleNamespace(ac=[]))
+    ac.async_write_ha_state = lambda: None
+    ac._handle_coordinator_update()
+    assert target_state(ac) == before

@@ -2,9 +2,8 @@
 
 The decoding itself is pydantic's and is not retested here.  What is worth
 pinning is that the models still match payloads recorded from the API, and that
-the parts of the specification this integration leans on -- the tagged unions,
-the nullable arrays, the tolerance for undeclared fields -- survive a
-regeneration of models.py.
+the parts of the specification this integration leans on -- the nullable arrays,
+the tolerance for undeclared fields -- survive a regeneration of models.py.
 """
 
 from __future__ import annotations
@@ -19,11 +18,10 @@ from custom_components.nature_remo import models
 
 
 def test_decode_user(user_payload: dict[str, Any]) -> None:
-    """A response with only its required fields decodes."""
+    """The account decodes."""
     user = decode(models.UserResponse, user_payload)
     assert user.id == "user-0000-0001"
     assert user.nickname == "tester"
-    assert user.country is None
 
 
 def test_decode_devices(devices_payload: list[dict[str, Any]]) -> None:
@@ -76,6 +74,18 @@ def test_decode_appliances(appliances_payload: list[dict[str, Any]]) -> None:
     ]
 
 
+def test_unused_device_and_user_properties_are_not_validated(
+    devices_payload: list[dict[str, Any]], user_payload: dict[str, Any]
+) -> None:
+    """Data the integration never reads must not take the sensors down."""
+    unused = ("users", "commissionee_fabrics", "firmware_version", "online")
+    payload = dict(devices_payload[0], **dict.fromkeys(unused, object()))
+    device = decode(models.DeviceResponse, payload)
+    assert device.newest_events["te"].val == 26.5
+    user = dict(user_payload, updated_privacy_policy="unexpected")
+    assert decode(models.UserResponse, user).nickname == "tester"
+
+
 def test_unknown_fields_are_ignored(
     appliances_payload: list[dict[str, Any]],
 ) -> None:
@@ -100,25 +110,15 @@ def test_wrong_shape_raises() -> None:
         decode(models.UserResponse, "not-an-object")
 
 
-@pytest.mark.parametrize(
-    ("kind", "expected"),
-    [
-        ("relay", models.EVCCStateErrorValueRelay),
-        ("meter", models.EVCCStateErrorValueMeter),
-        ("memory", models.EVCCStateErrorValueMemory),
-    ],
-    ids=["relay", "meter", "memory"],
-)
-def test_tagged_union_uses_discriminator(kind: str, expected: type) -> None:
-    """Union variants are told apart by their Literal discriminator."""
-    decoded = decode(models.EVCCSelfTestValueUnion, {"kind": kind, "type": "unknown"})
-    assert isinstance(decoded, expected)
-
-
-def test_union_without_a_match_raises() -> None:
-    """A union value matching no variant is rejected."""
-    with pytest.raises(ValidationError):
-        decode(models.EVCCSelfTestValueUnion, {"kind": "nonsense", "type": "unknown"})
+def test_unused_appliance_properties_are_not_validated(
+    appliances_payload: list[dict[str, Any]],
+) -> None:
+    """Data the integration never reads must not be able to fail an appliance."""
+    unused = ("light_projector", "evcc", "ble", "tv", "model", "image")
+    payload = dict(appliances_payload[1], **dict.fromkeys(unused, "unexpected"))
+    appliance = decode(models.ApplianceResponse, payload)
+    assert appliance.id == "ac-0000-0001"
+    assert not any(hasattr(appliance, name) for name in unused)
 
 
 def test_integral_json_number_decodes_as_float() -> None:
@@ -131,8 +131,8 @@ def test_integral_json_number_decodes_as_float() -> None:
 def test_required_but_nullable_arrays_accept_null() -> None:
     """The spec marks arrays required and nullable; both must decode.
 
-    Nineteen properties are declared that way, LightResponse.buttons and
-    AirConRangeResponse.modes among them.  Generating without --strict-nullable
+    LightResponse.buttons and AirConRangeResponse.modes are among those declared
+    that way.  Generating without --strict-nullable
     drops the nullability and the models then promise a list where the API is
     allowed to send null, so this is the test that fails if that flag is lost.
     """
