@@ -3,8 +3,9 @@
 
 The upstream OpenAPI document describes the whole Nature API (131 schemas), most
 of which this integration never touches.  The spec is therefore pruned to the
-endpoints in ``USED_OPERATIONS`` plus the transitive closure of the schemas they
-reference, and dataclasses are generated from the result.
+endpoints in ``USED_OPERATIONS``, less the properties ``USED_PROPERTIES`` leaves
+out, plus the transitive closure of the schemas they reference, and dataclasses
+are generated from the result.
 
 Usage::
 
@@ -42,6 +43,30 @@ USED_OPERATIONS = {
     "/1/appliances/{applianceid}/light": ["post"],
 }
 
+# The properties to keep of schemas the integration reads only part of.  The rest
+# are not merely unused: the API does not always honour its own specification
+# (the buttons of a LIGHT_PROJECTOR lack fields declared required), so declaring
+# a property means an appliance can be rejected over data nothing reads.  Left
+# undeclared, it is ignored like any other unknown key.
+USED_PROPERTIES = {
+    "ApplianceResponse": [
+        "id",
+        "type",
+        "nickname",
+        "device",
+        "signals",
+        "aircon",
+        "settings",
+        "light",
+        "smart_meter",
+    ],
+    "AirConRangeResponse": ["modes", "fixedButtons"],
+    # The Remo an appliance belongs to, and the same Remo from /1/devices.
+    "Device": ["id", "name", "mac_address"],
+    "DeviceResponse": ["id", "name", "mac_address", "newest_events"],
+    "UserResponse": ["id", "nickname"],
+}
+
 CODEGEN_VERSION = "0.79.0"
 
 CODEGEN_ARGS = [
@@ -54,8 +79,8 @@ CODEGEN_ARGS = [
     "--use-standard-collections",
     "--use-union-operator",
     # Without this, a property that is both required and nullable loses its
-    # nullability: the spec marks 19 of them, LightResponse.buttons and
-    # AirConRangeResponse.modes among them, and the annotations would promise a
+    # nullability: LightResponse.buttons and AirConRangeResponse.modes are
+    # among those the spec marks so, and the annotations would promise a
     # list where the API is allowed to send null.
     "--strict-nullable",
     # Inline enums would otherwise become classes named Kind1/Type6/...; as
@@ -101,9 +126,26 @@ def collect_refs(node: object, found: set[str]) -> None:
             collect_refs(value, found)
 
 
+def keep_used_properties(schemas: dict[str, dict]) -> dict[str, dict]:
+    """Drop the properties that ``USED_PROPERTIES`` does not list."""
+    result = dict(schemas)
+    for name, used in USED_PROPERTIES.items():
+        schema = schemas[name]
+        if missing := set(used) - schema["properties"].keys():
+            sys.exit(f"{name} no longer declares {', '.join(sorted(missing))}")
+        result[name] = {
+            **schema,
+            "properties": {
+                key: value for key, value in schema["properties"].items() if key in used
+            },
+            "required": [key for key in schema["required"] if key in used],
+        }
+    return result
+
+
 def prune(spec: dict) -> dict:
     """Reduce ``spec`` to the used operations and the schemas they need."""
-    schemas = spec["components"]["schemas"]
+    schemas = keep_used_properties(spec["components"]["schemas"])
     paths: dict[str, dict] = {}
     seeds: set[str] = set()
     for path, methods in USED_OPERATIONS.items():

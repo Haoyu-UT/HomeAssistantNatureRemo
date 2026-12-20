@@ -55,6 +55,9 @@ The `nature_remo.*` services have been removed. Automations and scripts calling 
 | `nature_remo.press` | `button.press` |
 | `nature_remo.select_option` | `select.select_option` |
 
+## Reporting an Issue
+Please attach the diagnostics file: go to **Settings > Devices & services > Nature Remo**, open the menu of the entry and choose **Download diagnostics**. It contains the current response of the Nature API, including appliances this integration does not support yet. The access token, network addresses and serial numbers are redacted, but appliance and device names are not, so have a look at the file before posting it.
+
 ## Note
 ### Appliance changes from Nature Home app
 **It is recommended that you finish all configurations on your smartphone app before using this integration.**

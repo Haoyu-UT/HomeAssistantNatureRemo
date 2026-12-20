@@ -87,3 +87,15 @@ def test_a_counter_reset_does_not_block_the_event_loop(
     publish(None)
     assert meter.native_value == pytest.approx(0.5)
     assert meter.writes[-1] == meter.native_value
+
+
+def test_a_meter_missing_from_a_poll_keeps_its_reading(
+    meter: PowerEnergyMeter, reading: Any
+) -> None:
+    """An appliance that was deleted or not decodable must not raise."""
+    report(meter, reading(1001))
+    meter.coordinator.data = Appliances(
+        ac=[], light=[], power_energy_meter=[], others=[]
+    )
+    meter._handle_coordinator_update()
+    assert meter.native_value == pytest.approx(100.1)

@@ -21,11 +21,10 @@ from .models import (
     AirConParams,
     AirconSettingsResponse,
     ApplianceResponse,
-    ApplianceResponses,
     DeviceResponse,
     DeviceResponses,
     LightParams,
-    LightState,
+    LightStateResponse,
     UserResponse,
 )
 from .util import debugger_is_active
@@ -50,12 +49,14 @@ class Endpoint:
 
 GET_USER = Endpoint("get", "/1/users/me", UserResponse)
 GET_DEVICES = Endpoint("get", "/1/devices", DeviceResponses)
-GET_APPLIANCES = Endpoint("get", "/1/appliances", ApplianceResponses)
+# The specification names ApplianceResponses here.  The items are left undecoded so
+# that fetch_appliances can decode them one by one.
+GET_APPLIANCES = Endpoint("get", "/1/appliances", list[Any] | None)
 SEND_SIGNAL = Endpoint("post", "/1/signals/{signalid}/send", None)
 SET_AIRCON_SETTINGS = Endpoint(
     "post", "/1/appliances/{applianceid}/aircon_settings", AirconSettingsResponse
 )
-SET_LIGHT = Endpoint("post", "/1/appliances/{applianceid}/light", LightState)
+SET_LIGHT = Endpoint("post", "/1/appliances/{applianceid}/light", LightStateResponse)
 
 # Built here rather than on first use: this module is imported off the event
 # loop, where requests are handled, and building a TypeAdapter compiles a schema
@@ -68,6 +69,7 @@ _ADAPTERS = {
         GET_APPLIANCES.response,
         SET_AIRCON_SETTINGS.response,
         SET_LIGHT.response,
+        ApplianceResponse,
         AirConParams,
         LightParams,
     )
@@ -138,19 +140,20 @@ class RemoAPI:
     def __init__(self, token: str) -> None:
         """Initialize."""
         self.token = token
+        self._undecodable: set[str] = set()
         self.session = requests.Session()
         self.session.mount(
             "https://", HTTPAdapter(max_retries=Retry(total=3, backoff_factor=1))
         )
         self.session.headers.update({"Authorization": f"Bearer {self.token}"})
 
-    async def _request(
+    async def _request_json(
         self,
         endpoint: Endpoint,
         path_params: dict[str, str] | None = None,
         data: dict[str, str] | None = None,
     ):
-        """Call ``endpoint`` and validate its response into the declared type."""
+        """Call ``endpoint`` and return the body of its response undecoded."""
         loop = asyncio.get_running_loop()
         url = endpoint.url(**(path_params or {}))
         try:
@@ -174,7 +177,23 @@ class RemoAPI:
             )
         if endpoint.response is None:
             return None
-        return _decode(endpoint, response.json())
+        return response.json()
+
+    async def _request(
+        self,
+        endpoint: Endpoint,
+        path_params: dict[str, str] | None = None,
+        data: dict[str, str] | None = None,
+    ):
+        """Call ``endpoint`` and validate its response into the declared type."""
+        payload = await self._request_json(endpoint, path_params, data)
+        if endpoint.response is None:
+            return None
+        return _decode(endpoint, payload)
+
+    async def fetch_raw(self, endpoint: Endpoint) -> Any:
+        """Call a GET endpoint for its response as served, even if undecodable."""
+        return await self._request_json(endpoint)
 
     async def _get(self, endpoint: Endpoint):
         """Call a GET endpoint, or answer from the local mocks when debugging."""
@@ -186,7 +205,13 @@ class RemoAPI:
             else:
                 return _decode(endpoint, mock_responses[endpoint])
         result = await self._request(endpoint)
-        _LOGGER.debug("%s gives the following response: %s", endpoint.path, result)
+        # Not the response itself, which holds addresses and serial numbers; the
+        # diagnostics download has it, redacted.
+        _LOGGER.debug(
+            "%s answered with %s",
+            endpoint.path,
+            f"{len(result)} items" if isinstance(result, list) else type(result),
+        )
         return result
 
     async def _post(
@@ -215,8 +240,31 @@ class RemoAPI:
         return await self._get(GET_DEVICES) or []
 
     async def fetch_appliances(self) -> list[ApplianceResponse]:
-        """GET /1/appliances."""
-        return await self._get(GET_APPLIANCES) or []
+        """GET /1/appliances, leaving out any that contradict the specification.
+
+        The API does not always honour its own specification, and one such
+        appliance must not take the others down with it.
+        """
+        appliances = []
+        undecodable = set()
+        for index, payload in enumerate(await self._get(GET_APPLIANCES) or []):
+            try:
+                appliances.append(_ADAPTERS[ApplianceResponse].validate_python(payload))
+            except ValidationError as err:
+                fields = payload if isinstance(payload, dict) else {}
+                key = str(fields.get("id", index))
+                undecodable.add(key)
+                # This runs on every poll, so say it once until it changes.
+                if key not in self._undecodable:
+                    _LOGGER.warning(
+                        "Ignoring appliance %s of type %s, which its "
+                        "specification does not describe: %s",
+                        key,
+                        fields.get("type"),
+                        err.errors(include_url=False, include_input=False),
+                    )
+        self._undecodable = undecodable
+        return appliances
 
     async def send_signal(self, signal_id: str) -> None:
         """POST /1/signals/{signalid}/send."""
@@ -231,7 +279,9 @@ class RemoAPI:
             SET_AIRCON_SETTINGS, {"applianceid": appliance_id}, params
         )
 
-    async def set_light(self, appliance_id: str, button: str) -> LightState | None:
+    async def set_light(
+        self, appliance_id: str, button: str
+    ) -> LightStateResponse | None:
         """POST /1/appliances/{applianceid}/light."""
         return await self._post(
             SET_LIGHT, {"applianceid": appliance_id}, LightParams(button=button)

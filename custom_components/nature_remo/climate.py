@@ -392,8 +392,11 @@ class AirConditioner(
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
-        appliance = next(ac for ac in self.coordinator.data.ac if ac.id == self.data.id)
-        if appliance.settings is not None:
+        appliance = next(
+            (ac for ac in self.coordinator.data.ac if ac.id == self.data.id), None
+        )
+        # An appliance is absent once deleted, or when it could not be decoded.
+        if appliance is not None and appliance.settings is not None:
             fetched_status = extract_last_settings(appliance.settings)
             if fetched_status.timestamp > self.last_update_timestamp:
                 self.recover_status_from_ac_status(fetched_status)
